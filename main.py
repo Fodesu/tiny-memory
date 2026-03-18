@@ -1,6 +1,4 @@
-def main():
-    print("Hello from hydradb-remake!")
-
-
 if __name__ == "__main__":
-    main()
+    import uvicorn
+    from src.app import app
+    uvicorn.run(app, host="0.0.0.0", port=8888)
