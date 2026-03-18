@@ -1,0 +1,1019 @@
+Hydra DB: Beyond Context Windows for
+Long-Term Agentic Memory
+Soham Ratnaparkhi, Nishkarsh Srivastava, Aadil Garg,
+Pratham Garg, Tejas Kumar
+Engineering, Hydra DB, San Francisco, California, United States of
+America.
+Contributing authors: soham@usecortex.ai; nishkarsh@usecortex.ai;
+aadil@usecortex.ai; pratham@usecortex.ai; tejas@usecortex.ai;
+Abstract
+As Large Language Models (LLMs) transition from ephemeral chat interfaces
+to persistent agentic systems, the demand for long-term, contextually coher-
+ent memory has become a critical bottleneck. Traditional Retrieval-Augmented
+Generation (RAG) frameworks suffer from semantic fragmentation, where naive
+chunking destroys the temporal and relational links essential for complex reason-
+ing. We present Hydra DB, a persistent memory architecture for agents that
+combines Sliding Window Inference Pipeline with a Git-style versioned contex-
+tual knowledge graph architecture to preserve the multi-dimensional integrity
+of conversational history across thousands of sessions. Our approach eliminates
+the stateless-ness inherent in flat vector stores, allowing for precise tempo-
+ral reasoning and dynamic knowledge updates. We evaluate Hydra DB on the
+LongMemEval-s benchmark, where it achieves a state-of-the-art (SOTA) accu-
+racy of 90.79%, significantly outperforming established baselines and providing
+a robust foundation for production-grade agentic workflows.
+Keywords: contextually coherent memory, agent memory, contextual knowledge
+graph, LongMemEval-s, SOTA
+1 Introduction
+The current trajectory of Artificial Intelligence is defined by a shift from stateless,
+single-turn interactions to autonomous, multi-turn agentic sessions. While the indus-
+try has seen a rapid expansion in LLM context windows, this “brute force” scaling
+1
+introduces extremely high computational costs[1] and remains susceptible to the “lost-
+in-the-middle” phenomenon[2], where information density degrades over long horizons.
+LLMs either forget or become extremely slow and costly after the length of a conver-
+sation increases beyond a threshold. Beyond these issues, long-running interactions
+suffer from context rot [3], a gradual degradation in the usefulness of earlier context
+as conversations grow. As irrelevant, stale, or weakly related information accumulates,
+models struggle to distinguish salient facts from noise, leading to diminished recall,
+incorrect reasoning, and unstable behavior even before hard context limits are reached.
+More importantly, extending the context window does not solve the fundamental prob-
+lem of state persistence: every new session effectively resets the model’s understanding
+of the user, their evolving preferences, and the shifting chronology of shared facts.
+Existing memory-augmented systems typically address this via Retrieval-
+Augmented Generation (RAG). However, standard RAG implementations are archi-
+tecturally predisposed to failure in real-world environments due to two primary
+factors:
+• Semantic Fragmentation: Naive chunking strategies isolate facts [4]. When an
+entity is introduced in one segment and its attributes are updated in another, the
+system often fails to synthesize a unified identity, leading to “hallucinations of
+omission.”
+• Temporal Stagnation: Most vector stores treat memory as a flat, chronology-
+agnostic substrate. They struggle to distinguish between obsolete facts and current
+truths (e.g., “Where did I live in 2023?” vs. “Where do I live now?”), resulting in
+stale context injection.
+Beyond these structural limitations, standard RAG systems fail to “understand”
+sentiments. When a user states, ”I absolutely hate React; it’s a nightmare to debug,”
+typical RAG may preserve the factual statement but loses the intensity and emotional
+understanding critical for personalized agent responses.
+We introduce Hydra DB, a state-of-the-art memory layer designed to bridge
+the gap between fragmented data and coherent reasoning. At the core of Hydra DB
+is a Dual-Engine Preprocessing Pipeline that transforms raw conversational streams
+into an enriched, relational knowledge substrate. Our architecture introduces Sliding
+Window Inference Pipeline, which leverages a sliding window inference mechanism
+to ensure every stored memory is self-contained with entity resolution and synthetic
+contextual bridges. Simultaneously, we map these memories into a Git-style versioned
+temporal graph, allowing the system to track the evolution of beliefs and facts over
+time without the data loss associated with traditional overwriting.
+This report covers our evaluation on LongMemEval-s. We tested across all
+five memory capabilities: information extraction, multi-session reasoning, knowledge
+updates, temporal reasoning, and knowing when to say “I don’t know.” LongMemEval
+evaluates Hydra DB across five distinct cognitive abilities essential for production-
+grade AI agents by utilizing 500 question–conversation stacks, with an average length
+per stack exceeding 115k tokens.
+“LongMemEval”[5] serves as the ultimate stress test for long-context retrieval,
+pushing memory frameworks beyond simple “needle-in-a-haystack” lookups (common
+2
+in LoCoMo[6]) to assess their ability to synthesize information across massive, multi-
+turn conversation histories. The conversations in LoCoMo average around 16,000–
+26,000 tokens, as opposed to 115,000 tokens in LongMemEval. LoCoMo fails to test
+long-term memory retrieval under pressure; therefore, we benchmarked Hydra DB on
+LongMemEval[7].
+Table 1: Benchmark Categories and Question Distribution for Hydra DB Evaluation
+Benchmark Category What It Determines Why We Test This # Questions
+Single-Session Informa-
+tion Extraction
+Ability to recall explicit
+facts stated once within
+large, noisy conversations.
+Ensures Hydra DB can
+reliably extract precise
+evidence required for
+production-grade agents,
+regardless of contextual
+noise.
+70
+Single-Session Preference
+Extraction
+Ability to identify and
+retain user preferences
+expressed within a single
+session.
+Validates correct personal-
+ization based on explicit
+preference signals without
+cross-session reasoning.
+30
+Single-Session Assistant
+Recall
+Ability to recall facts intro-
+duced by the assistant itself
+within a session.
+Ensures assistant-generated
+information remains accessi-
+ble for downstream reason-
+ing and follow-up queries.
+56
+Multi-Session Reasoning Ability to combine facts dis-
+tributed across multiple ses-
+sions.
+Evaluates whether the sys-
+tem can link semantically
+related facts across tempo-
+rally and contextually dis-
+connected sources, simulat-
+ing human-like associative
+memory.
+133
+Temporal Reasoning Ability to preserve and rea-
+son over the chronology of
+stored information.
+Validates time-aware index-
+ing to prevent obsolete
+or incorrect responses in
+time-sensitive queries (e.g.,
+residence history, financial
+states).
+133
+Knowledge Updates Ability to overwrite out-
+dated facts when user pref-
+erences or states change.
+Tests dynamic personal-
+ization, ensuring responses
+always reflect the most
+recent user intent or profile
+updates.
+78
+Abstention (Safety) Ability to identify insuffi-
+cient information and refuse
+to answer.
+Prevents hallucinations and
+enforces trust by ensuring
+the system does not fabri-
+cate answers when evidence
+is missing.
+–
+Total (Answerable) 500
+Hydra DB sets a new benchmark with 90.79% overall accuracy, outperform-
+ing the previous current best by +5 points. The most significant gains appear in
+single-session-user & single-session-assistant (100% accuracy), temporal reasoning
+3
+(90.97%), preference understanding (+80%), and knowledge updates ( 97.4%).
+More about our evaluations in Section 3.2.1.
+2 Methodology
+Standard RAG [8] approaches treat memory as a static library of text chunks, rely-
+ing on simple cosine similarity for retrieval. This fails in production because human
+memory is multi-dimensional: it is simultaneously semantic (meaning), structural
+(relationships), and chronological (time).
+To bridge this gap, Hydra DB introduces a Composite Context protocol. We
+replace the flat index of traditional systems with a composite substrate that fuses a
+Git-Style Temporal Graph for relational integrity with a High-Dimensional
+Vector Substrate for semantic breadth.
+2.1 Ontological Structure vs. the Flat Index Problem
+A fundamental architectural assumption in standard RAG systems is that semantic
+proximity implies informational relevance. This assumption is false in production. Two
+facts can be semantically distant yet causally linked (a user’s career switch and their
+subsequent relocation), or semantically close yet factually orthogonal (“I love Python”
+and “I used to love Python”). Vector stores, by design, cannot distinguish between
+these cases. They reduce all knowledge to a flat index — a high-dimensional soup
+of embeddings where the only retrieval primitive is cosine similarity. This imposes a
+fundamental ceiling on the kinds of queries an agent can answer. Microsoft Research
+has demonstrated that this baseline approach “struggles to connect the dots” when
+answers require traversing disparate pieces of information, and fails altogether on
+questions requiring holistic understanding across large corpora [9].
+To illustrate the failure mode: a user’s dietary preference, their reason for chang-
+ing it, their family context, and their medical history may each reside in separate
+chunks with no embedding-level proximity to one another. Vector retrieval treats these
+as independent facts. But for a production-grade agent tasked with meal planning
+or health monitoring, the connection between these facts is the answer — not any
+individual fact in isolation.
+Hydra DB addresses this by treating memory as an ontological substrate rather
+than a flat index. Rather than asking “what is similar?”, the contextual knowledge
+graph asks “how is everything actually related?” This distinction has three concrete
+consequences for agent behavior.
+2.1.1 Structured Relational Index over a Flat Embedding Space
+Where vector databases index chunks as independent floating-point vectors, Hydra
+DB indexes knowledge as a typed graph of entities and relationships. Each entity
+— a person, project, system, preference, or decision — is a first-class node. Each
+relationship carries a semantic type (WORKS AT, PREFERS, CAUSED BY, BLOCKED BY),
+a natural language context string, and temporal metadata. This structure enables
+deterministic, multi-hop traversal that is impossible in a flat index.
+4
+Consider the query: “Why is the authentication service behaving differently
+since last month?” Vector retrieval may surface recent logs mentioning the service.
+But the graph can traverse: auth-service DEPENDS ON
+−−−−−−−−−→ user-db MODIFIED BY
+−−−−−−−−−−→
+migration-v2 AUTHORED BY
+−−−−−−−−−−−→ alice CAUSED BY
+−−−−−−−−→ schema-change-ticket, recover-
+ing the full causal chain without any of these hops being co-located in embedding
+space.
+This is the core architectural advantage of an ontological index: the graph makes
+distant but causally connected facts retrievable, while preserving the semantic retrieval
+capabilities of the vector substrate for cases where entity identity is ambiguous.
+2.1.2 Graph-Derived Conclusions as Universal Context Signals
+A persistent blind spot in RAG-based memory systems is the loss of reasoning context
+around state changes. When a user updates a fact — switching jobs, changing a
+preference, revising a plan — standard systems record the new state and discard the
+old one, or at best store both without linkage. The downstream agent then cannot
+answer: “Why did I switch from React to Vue?” or “What was I optimizing for when
+I made that architectural decision?” — because the decision trace was never encoded.
+Hydra DB’s append-only graph architecture natively encodes decision traces as
+part of every state transition. When a new edge ek is committed to E(u, v), the accom-
+panying Cmeta field preserves the reasoning context, sentiment, and situational factors
+surrounding that transition (see Section 2.2). This means the graph does not merely
+record that a user changed their preference — it records why they changed it, what
+alternatives were considered, and what outcome they were optimizing for.
+Critically, because these decision traces are encoded as structured graph relation-
+ships rather than buried in free-form text chunks, Hydra DB can synthesize conclusions
+from the topology of the graph itself — independent of any single retrieved chunk.
+A pattern of edges such as user REJECTED
+−−−−−−−−→ cloud-vendor-A, user REJECTED
+−−−−−−−−→
+cloud-vendor-B, user OPTIMIZES FOR
+−−−−−−−−−−−→ data-sovereignty allows the system to infer
+a vendor preference that was never explicitly stated. These graph-derived conclusions
+propagate as enriched context signals across the entire retrieval pipeline — improv-
+ing not just the specific query that triggered them, but every downstream interaction
+that touches related entities. The result is a memory system that grows progressively
+smarter with use: the more the graph is traversed, the more latent structure it surfaces,
+and the more coherent the agent’s responses become across all domains.
+2.1.3 Preference and Outcome Accumulation Across Sessions
+Vector databases treat each session as stateless with respect to preference learning.
+Any personalization is contingent on retrieving the specific chunk that mentioned a
+preference — which fails when preferences are implicit, distributed across sessions, or
+expressed indirectly. Hydra DB’s graph accumulates user preferences and outcomes as
+structured, typed relationships that persist and compound across the full interaction
+history.
+5
+For example, a user who repeatedly accepts recommendations involving open-
+source tooling, declines SaaS suggestions, and expresses cost-sensitivity across unre-
+lated sessions generates a preference subgraph that encodes these patterns as explicit
+edges: user PREFERS
+−−−−−−−→ open-source, user AVOIDS
+−−−−−→ SaaS, user OPTIMIZES FOR
+−−−−−−−−−−−→
+cost-efficiency. These nodes accumulate confidence over time and serve as
+structured priors for downstream reasoning.
+Critically, outcome signals — whether a recommendation was acted upon, whether
+a plan succeeded, whether a decision was later reversed — are encoded as edge-level
+annotations on the preference subgraph. This transforms the memory layer from a
+passive record of what was said into an active model of what the user values, enabling
+agents to move from retrieving stated preferences to reasoning over demonstrated
+outcomes.
+2.2 Temporally-Aware Contextual Graph
+We employ a Git-Style Versioned Knowledge Graph to store entities and relationships
+with immutable contextual history. Standard RAG systems suffer from the “State
+Confusion Problem.” For example, suppose a user says in 2022: “I live in New York
+because I work at startup XYZ, which is headquartered in NYC.” Later, in 2024, they
+say: “I live in London because I now work at Meta; I switched because of the work
+culture, and I moved to be closer to my parents.” In a traditional vector store, these
+statements collide: the system either retrieves both without knowing which is current,
+or it overwrites the earlier fact. As a result, the downstream agent loses the timeline,
+reasoning (what changed, when it changed, and why) and the associated decision tree.
+Hydra DB implements a Temporal-State Multigraph. We treat the Knowledge Graph
+G as an immutable context ledger of cognition, similar to a Git repository’s commit
+history.
+2.2.1 Challenge: The Destructive Update Problem
+Many contemporary memory systems attempt to manage state through an Iterative
+Resolution Loop. In this pattern, the system performs a vector search for every incom-
+ing chunk to find ”similar” existing facts, then asks an LLM to decide whether to
+update or delete the old record. We rejected this architecture for two reasons:
+• Instability via False Positives: Semantic similarity does not imply factual redun-
+dancy. “I love Python” and “I used to love Python” are semantically close but
+chronologically distinct. Relying on an LLM to “resolve” this often leads to a
+False Positive Delete, where historical context is dangerously purged based on a
+probabilistic hallucination.
+• The O(N ) Latency Trap: Triggering a retrieval-and-reasoning step for every
+ingested chunk (N lookups for N inputs) introduces prohibitive latency and cost at
+scale; hence it is not scalable.
+Instead of nondeterministic overwrites, Hydra DB adopts a Git-Style Append-Only
+Log. We treat memory as an immutable ledger. If a user moves from “NYC” to “Lon-
+don” we do not “update” the node/edge; we commit a new edge with a fresh temporal
+6
+Subject
+Alice
+current housing location
+dietary preference
+Value: “NYC”
+(temporal: 2022)
+context: work at startup XYZ
+Value: “London”
+(temporal: 2024)
+context: now at Meta,
+closer to parents
+Value: “Omnivore”
+(temporal: 2021)
+context: ...
+Value: “Vegan”
+(temporal: 2025)
+Fig. 1: Temporal-State Graph Topology with Contextual Metadata
+information. This guarantees zero data loss and enables our system to answer queries
+(“What places I visited last year?” or “From where and why did I make a professional
+career switch?”) - a capability impossible in systems that destructively resolve con-
+flicts. Another benefit of this approach is that it provides downstream AI agents with
+a highly detailed, temporally aware decision tree to answer why a particular decision
+was taken.
+2.2.2 Solution
+We define a relationship R between two entities u and v not as a single static edge,
+but as a time-ordered sequence of state changes, analogous to versioned commits.
+Let E(u, v) denote the set of all edges connecting entities u and v. Each edge
+ek ∈ E(u, v) is represented as a tuple:
+ek = (rk, tcommit, tvalid, Cmeta). (1)
+Here:
+• rk denotes the semantic relation (e.g., located in, prefers).
+• tcommit represents the ingestion timestamp corresponding to the interaction time.
+• tvalid denotes the extracted temporal validity, reflecting real-world time (e.g., “in
+1999”).
+• Cmeta contains auxiliary metadata, including contextual information, the relation,
+etc.
+When a knowledge update occurs (e.g., a user changes their diet from Omnivore
+to Vegan), the system does not mutate or overwrite the previous edge ek−1. Instead, a
+new edge ek is appended to E(u, v). This strictly monotonic growth enables Differential
+Reasoning over relational states. We formalize the current relational state as:
+∆State(u, v) = SortByTime(E(u, v)) t ≤ tnow. (2)
+7
+2.3 Sliding Window Inference Pipeline
+Standard document chunking often creates blind segments, where a chunk ci loses
+dependencies on neighboring chunks ci−k or ci+k. To address this limitation, we
+introduce a Sliding Window Inference Pipeline.
+2.3.1 Challenge: The Orphaned Pronoun Paradox
+During early development, we observed that standard chunking (e.g., recursive char-
+acter splitting) rendered nearly 40% of chunks semantically invisible. If a user said,
+“I hate that framework,” and a couple of chunks back, the framework being discussed
+is “React,” the isolated chunk (revealing the user’s feelings) becomes largely useless.
+Standard vector search could never map “that framework” to “React.” We initially
+attempted to solve this with larger overlap windows, but this merely increased down-
+stream token costs without solving the core problem. Hence, we experimented with
+the following solution.
+2.3.2 Solution
+Let D denote a conversational session represented as a sequence of tokens. We partition
+D into a sequence of base segments:
+S = {s1, s2, . . . , sn}. (3)
+For each segment si, we construct a context window Wi that includes a lookback
+horizon hprev and a lookahead horizon hnext:
+Wi = [si−hprev , . . . , si, . . . , si+hnext ]. (4)
+The enrichment process is modeled as a transformation function fθ , parameterized
+by a lightweight language model, which maps a raw segment si and its context window
+Wi to an enriched chunk c′
+i:
+c′
+i = fθ (si | Wi) = {Tres, Pmap, si}. (5)
+Here:
+• Tres denotes Entity Resolution, where implicit references (e.g., pronouns such as “he”
+or underspecified mentions like “the project”) are replaced with explicit, uniquely
+identifiable entities inferred from Wi.
+• Pmap represents Preference Mapping, which extracts persistent user constraints and
+conclusions from sequences that may influence future interactions.
+This transformation ensures that each enriched chunk c′
+i is semantically self-
+contained. For example, if si contains the statement “I moved to the office,” and an
+earlier segment si−5 establishes the user as a Marine Biologist, the enriched chunk
+explicitly embeds this information as: “The user (Marine Biologist) moved to the
+office.”
+8
+si−5
+User: Marine Biologist · · · si
+“I moved to the office.” · · ·
+Wi (lookback hprev, lookahead hnext)
+fθ : Sliding-window enrichment
+Entity resolution (Tres) + Preference map (Pmap)
+c′
+i (self-contained chunk)
+“The user (Marine Biologist) moved to the office.”
+Fig. 2: Sliding Window Inference Pipeline: enriching a segment si using a broader
+context window Wi to produce a self-contained chunk c′
+i with resolved entities.
+2.4 Experimental Framework: Bio-Mimetic Memory
+Consolidation
+A fundamental limitation of current RAG systems is the assumption that “more data
+is better.” In reality, infinite memory retention leads to Retrieval Latency and Seman-
+tic Drift, where obsolete trivium drowns out critical facts. To address this, we are
+currently experimenting with a Bio-Mimetic Decay Engine that mimics the human
+brain’s process of synaptic pruning and memory consolidation. Our hypothesis is that
+memory should not be a static repository, but a living lifecycle managed by a Retention
+Score (R).
+2.4.1 The Time-Frequency Decay Function
+We are experimenting with a memory decay mechanism inspired by the Ebbinghaus
+Forgetting Curve, augmented with reinforcement learning principles. Rather than
+modeling retention solely as a function of age, the proposed formulation incorporates
+the utility of a memory based on its usage frequency.
+The retention score of a memory node m at time t is defined as:
+R(m, t) = Isalience
+| {z }
+Initial Importance
+· e−λ∆t
+| {z }
+Temporal Decay
++ σ
+nX
+i=1
+1
+t − taccessi
+| {z }
+Reinforcement Boost
+. (6)
+Here:
+• Isalience denotes the amalgamation of initial importance assigned to a memory during
+preprocessing and its retrieval frequency, where high-impact facts (e.g., medical
+allergies) receive higher scores than low-impact facts (e.g., coffee orders).
+• ∆t represents the elapsed time since the memory was first created.
+• λ controls the rate of exponential decay.
+• σ is a reinforcement scaling factor.
+9
+• taccessi denotes the timestamp of the i-th successful retrieval of memory m.
+The reinforcement term ensures that each successful retrieval strengthens the
+memory trace, effectively resetting and elevating its decay curve. This behavior mir-
+rors long-term potentiation, preventing frequently accessed memories from fading
+regardless of chronological age.
+2.4.2 Tiered Storage Architecture
+In this approach, memories that are candidates for forgetting move through a multi-
+stage relevance storage process, progressing into lower-priority storage levels and
+becoming less likely to be retrieved, until they are ultimately evicted (fully forgot-
+ten). A memory is moved down one level when its Retention Score (R) falls below a
+specified threshold.
+2.5 The High-Dimensional Vector Substrate
+While the Graph (Section 2.2) maintains structural & relational integrity, the core
+semantic recall relies on a heavily optimized vector substrate. Hydra DB utilizes a
+Multi-Field Hybrid Schema within a self-hosted vectorstore. For every memory block,
+we index three representations: Raw Content (vcontent), Sparse Keywords (vsparse),
+and Latent Context (vlatent). Crucially, vlatent is not an arbitrary projection; it is the
+direct vectorization of context from Section 2.3. This ensures that the dependencies
+and resolved entities captured during ingestion are physically embedded into the search
+space.
+2.5.1 Challenge: The Vocabulary Mismatch Gap
+A persistent failure mode in RAG is the disconnect between user intent and system
+logs. A user might ask, “Why is the app behaving strangely?” (Abstract Intent). The
+relevant memory chunk might contain “Error 503: Service Unavailable” (Technical
+Fact). Standard embedding models place these two strings far apart in vector space
+because they share no lexical or immediate semantic overlap.
+2.5.2 Our Solution
+We realized that standard embedding models are “literal-minded.” To bridge this gap,
+we introduced Latent Semantic Bridging. By embedding the contextual aware output
+which contains the contextual implications of a chunk rather than just its raw text -
+we effectively “pre-compute” the answer. This allows an abstract query to latch onto
+the meaning of the event (captured in vlatent) even if the description of the event
+(captured in vcontent) is technically obscure.
+2.6 Recall Pipeline
+Hydra DB employs a Multi-Stage Pipeline that combines hybrid semantic search with
+a versioned memory graph. Memories are stored as text chunks enriched with entity
+and relationship metadata, enabling retrieval to leverage both unstructured semantic
+similarity and structured relational context via the contextual Graph.
+10
+Given a user query, Hydra DB constructs relevant context by progressively search-
+ing through candidate objects using the vectors and graph. This design enables
+Hydra DB to retrieve not only semantically similar content, but also temporally and
+relationally relevant memories that are difficult to recover using vector similarity alone.
+2.6.1 Adaptive Query Expansion (Multi-Query)
+Hydra DB treats the user query q as a semantic seed rather than a fixed string. We
+apply an LLM-based projection function Φ(q) to generate a set of N semantically
+diverse reformulations:
+Q′ = {q1, q2, . . . , qN }
+Each qi captures a distinct interpretation of the user’s intent, including para-
+phrases, temporal concretizations, and domain-specific restatements. For example, the
+query “What did I do last week?” may be expanded into:
+• “Projects worked on in the last 7 days”
+• “Commits pushed during the previous week”
+• “Meetings or tasks completed last week”
+All expanded queries are executed in parallel against the retrieval backend. This
+ensures high recall even when relevant memories differ significantly in surface phrasing
+from the original query, a common failure mode in single-query vector retrieval.
+2.6.2 Weighted Hybrid Search: The Retrieval Equation
+Unlike systems that rely solely on cosine similarity, Hydra DB performs Weighted
+Rank Fusion at the database level. For a query q and candidate chunk c, the initial
+retrieval score is computed as a linear combination of three complementary signal
+paths:
+Sretrieval(q, c) = x · sim(q, vcontent)
+| {z }
+Primary Dense
++ y · sim(q, vinferred)
+| {z }
+Secondary Dense
++ α · BM25(q, vsparse)
+| {z }
+Sparse Signal
+(7)
+where:
+• vcontent is the dense embedding of the literal chunk content.
+• vinferred represents inferred or latent semantics extracted during ingestion.
+• vsparse corresponds to sparse lexical features used by BM25.
+The Primary Dense signal captures direct semantic similarity, while the Secondary
+Dense signal (weighted at x) captures implicit meaning that may not be explicitly
+stated. The Sparse Signal, weighted by α, ensures that rare but critical tokens (e.g.,
+project IDs, issue numbers, or usernames) strongly influence retrieval, preventing
+semantic drift toward loosely related but incorrect memories.
+11
+2.6.3 Graph-Augmented Retrieval: Entity-Based Search
+In parallel with hybrid vector retrieval, Hydra DB executes a graph-based retrieval
+pass over its versioned memory graph. Entities E are extracted from the query q, and
+the system performs exact entity name matching followed by bounded, variable-length
+path traversal:
+Pgraph = Path(Estart
+∗1..n
+−−−→ Eend) (8)
+For each retrieved path, we construct structured graph context by concatenating
+node names, relation context, and temporal metadata:
+contextgraph(p) = concat(nodename, relationcontext, temporaldetails) (9)
+These graph contexts are then reranked using a cross-encoder applied to
+(q, contextgraph(p)), producing a relevance score:
+Sgraph(p) = Ssemantic(q, contextgraph(p)) (10)
+where the cross-encoder evaluates the combination of entity names, relational con-
+text, and temporal information against the query. This ensures that graph retrieval
+captures relational dependencies and temporal sequences that may not be present
+within any single text chunk (e.g., “Project A is blocked by Issue B”).
+2.6.4 Chunk-Level Graph Expansion
+Beyond query-anchored entity search, Hydra DB performs a second-stage chunk-level
+expansion to avoid the need for post-hoc entity extraction from vector results. During
+the ingestion phase, each chunk c is pre-linked to its referenced entities. At retrieval
+time, for each chunk c retrieved by the vector store, the system directly accesses its
+pre-indexed entity references E(c) and explores their adjacent graph neighborhoods
+up to depth n:
+N (c) = [
+e∈E(c)
+Path(e ∗1..n
+−−−→) (11)
+Each expanded path is converted to structured context using the same concatena-
+tion approach:
+contextexpansion(p) = concat(nodename, relationcontext, temporaldetails) (12)
+These expansion contexts are then reranked independently:
+Sexpansion(p) = Ssemantic(q, contextexpansion(p)) (13)
+This chunk-level expansion recovers implicit relational context that was not directly
+retrieved by query entity matching but is semantically adjacent to high-confidence
+vector chunks. For example, a retrieved meeting note may expand to include related
+tasks, blockers, or decisions recorded elsewhere in sources ingested in the future. Crit-
+ically, this expansion happens before context assembly, eliminating the need to extract
+entities from vector chunks at query time.
+12
+2.6.5 Triple-Tier Reranking with Graph-Vector Fusion
+The final context window is constructed by fusing three independently reranked candi-
+date streams: (1) vector-retrieved chunks, (2) query entity-matched graph paths, and
+(3) chunk-expansion graph paths.
+Vector Stream Reranking
+For candidates Cvs from hybrid vector search, we compute:
+Svs
+rerank(c) = γ · Ssemantic(c) + (1 − γ) · Slexical(c) (14)
+The final vector relevance score incorporates vector confidence bias:
+Svs
+final(c) = β · Svs(c) + (1 − β) · Svs
+rerank(c) (15)
+where Svs(c) is the normalized retrieval score from the weighted hybrid vector
+store, Ssemantic(c) is the cross-encoder score for (q, c), and Slexical(c) is the BM25 score.
+Here, γ controls the balance between deep semantic understanding and exact lexical
+matching, while β preserves the global structure learned by the vector index.
+Graph Stream Fusion
+Graph-derived candidates from both entity-based search (Cgraph) and chunk expansion
+(Cexpansion) are already reranked (via Sgraph and Sexpansion respectively). The final
+context window Cfinal is constructed by: (1) merging chunk expansion results with their
+corresponding vector chunks, and (2) presenting entity-based graph results separately.
+This yields:
+Cfinal = TopK1
+Cfinal
+vs ⊕ Cexpansion, k1
+␁ ∪ TopK2 (Cgraph, k2) (16)
+where ⊕ denotes the merge operation that attaches expansion context N (c) to
+each vector chunk c, k1 controls the number of merged vector-expansion pairs, and
+k2 controls the number of independent entity-based graph paths included in the final
+context.
+where ktotal is determined dynamically based on relevance score distributions and
+context window constraints. This fusion ensures that the final context includes:
+• High-confidence semantically similar chunks from the vector store
+• Relational paths directly connected to query entities from the graph
+• Expanded relational neighborhoods of vector-retrieved chunks
+By combining adaptive query expansion, weighted hybrid vector retrieval, entity-
+based graph search with cross-encoder reranking, chunk-level graph expansion, and
+multi-stream fusion, Hydra DB retrieves not merely similar text, but the correct
+factual and relational state. This retrieval architecture directly underpins Hydra
+DB’s empirical performance, including the 90.79% overall accuracy achieved on
+LongMemEval-s under the Gemini 3.0 Pro evaluation, particularly on tasks requiring
+temporal reasoning, preference understanding, and knowledge updates that depend
+critically on relational context.
+13
+3 Results
+To validate the efficacy of the Hydra DB cognitive architecture, we benchmarked
+our system against the current state-of-the-art in long-term memory. We specifically
+chose LongMemEval (ICLR 2025) over older benchmarks like LoCoMo, as LoCoMo’s
+average context length (16k–26k tokens) fails to stress-test the “lost-in-the-middle”
+phenomenon inherent in production-grade histories.
+3.1 Experimental Setup
+We utilized the LongMemEval-s dataset variant, which consists of 500 question-
+conversation stacks.
+• Scale: The average length of each conversation stack exceeds 115,000 tokens,
+simulating roughly 50 continuous user sessions
+• Ingestion: Data was ingested session-by-session (rather than round-by-round) to
+mimic realistic asynchronous agent workflows.
+• Evaluation Protocol: We used Gemini 3.0 Pro as the LLM-as-a-Judge, utilizing the
+strict question-specific prompting (Appendix A). Additionally, we evaluated Hydra
+DB using GPT-5.2 and GPT-5-mini to demonstrate model-agnostic performance.
+3.2 Experimental Results
+3.2.1 Performance analysis with Gemini 3.0 Pro
+We evaluate Hydra DB on LongMemEval-s using Gemini 3.0 Pro as the primary
+model. Hydra DB achieves an overall accuracy of 90.79%, representing a +5.0%
+absolute improvement over the strongest competing system and a +30.0% gain relative
+to full-context baselines (i.e on GPT 4o). This substantial margin demonstrates the
+inadequacy of naive context window expansion for long-horizon memory tasks, where
+information density and structural coherence become critical limiting factors.
+Table 2 presents a comprehensive comparison across all evaluation categories.
+Hydra DB consistently outperforms baseline systems across extraction, preference
+modeling, temporal reasoning, and knowledge evolution tasks. We examine the
+primary architectural contributions driving these improvements.
+• Superior Single-Session Performance Hydra DB achieves perfect accuracy
+(100.00%) on both single-session user extraction and assistant recall tasks. This per-
+formance validates our methodology, which maintains overlapping contextual rep-
+resentations during memory ingestion. By preserving intra-session coherence across
+variable-length conversations, this mechanism prevents information fragmentation
+that commonly occurs in fixed-size chunking approaches.
+• Preference Understanding Beyond Keyword Matching For single-session
+preference extraction, Hydra DB achieves 96.67% accuracy, exceeding all base-
+line systems. Preference queries in LongMemEval-s frequently involve implicit user
+signals rather than explicit declarations. Our results indicate that Latent Con-
+text Injection effectively captures semantic intent—including user inclinations,
+constraints, and implicit preferences—beyond surface-level lexical matching.
+14
+Fig. 3: Overall accuracy on LongMemEval-s (Gemini 3.0 Pro evaluation)
+• Temporal State Tracking Hydra DB demonstrates strong performance on tem-
+poral reasoning tasks (90.97% accuracy), surpassing all evaluated baselines. This
+capability stems directly from the Git-Style Versioned Graph architecture, which
+explicitly maintains valid-time metadata on graph edges. By modeling state tran-
+sitions as first-class temporal objects, Hydra DB reliably provides the context that
+helps LLMs resolves queries requiring temporal dependency resolution (e.g., “When
+did fact X become invalid?”), a known limitation ofstandard vector-based memory
+systems that lack explicit temporal structure.
+• Knowledge Evolution and Conflict Resolution On knowledge update tasks,
+Hydra DB achieves 97.4% accuracy, demonstrating robust handling of contradictory
+or evolving user information. The append-only memory ledger preserves complete
+historical state while surfacing the most recent valid facts, thereby preventing
+destructive overwrites and mitigating stale fact hallucination. This capability is
+essential for long-running agent systems operating in dynamic environments where
+user knowledge continuously evolves.
+Collectively, these results demonstrate that Hydra DB’s performance gains emerge
+from architectural design choices rather than model capacity alone. By externaliz-
+ing entity resolution, temporal structure encoding, and semantic intent preservation
+into the memory layer, Hydra DB transforms long-horizon retrieval from an implicit
+reasoning task into an explicit, structured operation.
+Figure 4 presents a normalized comparison across all evaluation dimensions. Unlike
+prior systems that exhibit strong performance on isolated tasks while degrading
+substantially on others—particularly temporal reasoning and preference extrac-
+tion—Cortex maintains consistently high accuracy across all evaluation axes. This
+uniform performance profile indicates not only higher peak accuracy but also signifi-
+cantly reduced variance across memory capabilities, a critical property for production
+15
+Table 2: Performance Comparison on LongMemEval-s Across Memory Benchmarks
+Category Hydra DB* Supermemory* Zep** Full-context** Mem0-oss*** Letta
+Single-session
+(User) 100.00% 98.57% 92.9% 81.4% 38.71% –
+Single-session
+(Assistant) 100.00% 98.21% 80.4% 94.6% 8.93% –
+Single-session
+(Preference) 96.67% 70.00% 56.7% 20.0% 40.00% –
+Knowledge
+Update 97.43% 89.74% 83.3% 78.2% 52.56% –
+Temporal
+Reasoning 90.97% 81.95% 62.4% 45.1% 25.56% –
+Multi-session
+Reasoning 76.69% 76.69% 57.9% 44.3% 20.30% –
+Overall 90.79% 85.20% 71.2% 60.2% 29.07% –
+Notes: Hydra DB* and Supermemory*[10] were evaluated using Gemini 3.0 Pro. Zep**[11] and
+Full-context** baselines were evaluated using GPT-4o. Mem0-oss*** [12] results were evaluated using
+Gemini 3.0 Pro with default parameters as per documentation. No public LongMemEval results are
+available for Letta.
+agent systems where failure in any single dimension can propagate errors throughout
+extended interactions.
+Figure 5 provides per-category accuracy decomposition. The largest absolute
+improvements occur in preference extraction, temporal reasoning, and knowledge
+update tasks—categories requiring implicit intent modeling and time-aware state
+tracking. Tasks relying primarily on surface-level recall show smaller but consistent
+gains, suggesting that Hydra DB’s architectural advantages compound with increasing
+query complexity.
+3.2.2 Cross-Model Generalization Analysis
+To assess the extent to which Hydra DB’s performance depends on backbone model
+capacity, we conduct cross-model evaluations using language models of varying scale.
+This analysis tests a central architectural hypothesis: that effective memory system
+design should reduce dependence on raw model capacity by ensuring the provided
+context works well with models of any scale. We emphasize that these experiments
+show stability of Hydra DB accross downstream models rather than a competitive
+model comparison.
+Reference Configuration: Gemini 3.0 Pro
+As established in Section 3.2.1, Hydra DB achieves 90.79% overall accuracy on
+LongMemEval-s using Gemini 3.0 Pro. This configuration demonstrates state-of-
+the-art performance across all evaluation categories, including perfect single-session
+16
+Fig. 4: Overall accuracy on LongMemEval-s
+Fig. 5: Relative accuracy gains over the strongest competing baseline. Hydra DB
+shows a significant “boost” in Temporal Reasoning (+9.0%) and Preference
+Understanding (+26.0%).
+17
+extraction, robust temporal reasoning (90.97%), and effective knowledge update
+handling (97.4%). We treat this as the reference upper bound for subsequent analysis.
+Compact Model Evaluation: GPT-5 Mini
+We evaluate Hydra DB using GPT-5 mini, a substantially smaller model with reduced
+parameter count and computational requirements. Despite the significant capacity
+reduction, Hydra DB maintains 85.80% overall accuracy—approaching the reference
+configuration and exceeding previously reported results obtained with larger backbone
+models.
+Table 3 shows that GPT-5 mini preserves near-perfect single-session extraction
+(98.59% user recall, 96.36% assistant recall) while maintaining strong performance on
+preference understanding (93.10%), knowledge updates (92.31%), and temporal rea-
+soning (85.71%). Notably, GPT-5 mini actually exceeds Gemini 3.0 Pro on preference
+extraction.
+Latest OpenAI models: GPT-5.2
+To characterize performance trends across the capacity spectrum, we evaluate Hydra
+DB using GPT-5.2, an intermediate-scale model. This configuration achieves 84.73%
+overall accuracy with perfect user recall (100.00%) and strong assistant recall (98.18%).
+Performance on knowledge updates (91.03%) and temporal reasoning (83.46%)
+remains stable relative to both larger and smaller models.
+Table 3: Hydra DB Performance Across Backbone Model
+Scales (LongMemEval-s)
+Category Gemini 3.0 Pro GPT-5 Mini GPT-5.2
+Single-session
+(User) 100.00% 98.59% 100.00%
+Single-session
+(Assistant) 100.00% 96.36% 98.18%
+Single-session
+(Preference) 96.67% 93.10% 89.66%
+Knowledge
+Update 97.4% 92.31% 91.03%
+Temporal
+Reasoning 90.97% 85.71% 83.46%
+Multi-session
+Reasoning 76.69% 66.37% 64.60%
+Overall 90.79% 85.80% 84.73%
+Notes: All evaluations use the same LongMemEval-s dataset and identical Hydra DB preprocessing.
+Results demonstrate consistent performance across model scales, with only modest degradation as model
+capacity decreases.
+18
+Architectural Implications
+The consistency observed across Gemini 3.0 Pro, GPT-5.2, and GPT-5 mini validates
+Hydra DB’s core architectural principle: long-term memory quality is governed pri-
+marily by preprocessing and representation design rather than raw language model
+capacity. By resolving entities, encoding explicit temporal state transitions, and pre-
+serving preference evolution during ingestion, Hydra DB reduces the inference-time
+reasoning burden on the backbone model.
+From a deployment perspective, this architectural property enables users to select
+backbone models based on operational constraints (cost, latency, throughput) without
+compromising reliability on long-horizon memory tasks. Gemini 3.0 Pro establishes
+the achievable accuracy ceiling under current system design, while GPT-5 mini and
+GPT-5.2 demonstrate that Hydra DB’s architectural gains persist across the model
+scale spectrum.
+4 Conclusion
+We presented Hydra DB, a production-grade memory architecture addressing the fun-
+damental limitations of traditional RAG systems through three core pillars: Sliding
+Window Inference Pipeline for contextual self-containment, Git-Style Versioned Tem-
+poral Graph for immutable relationship and state tracking, and Multi-Stage Retrieval
+combining semantic search with relational traversal.
+Hydra DB achieves 90.79% overall accuracy on LongMemEval-s, establishing
+new state-of-the-art performance with particular strength in temporal reasoning
+(90.97%), preference understanding (96.67%), and knowledge updates (94.87%). Con-
+sistent performance across model scales—85.80% with GPT-5 mini and 84.73% with
+GPT-5.2—validates that effective memory design reduces dependence on raw model
+capacity.
+The contextual knowledge graph maintains not only entities and relationships,
+but also the reasoning, sentiment, and temporal context associated with each edge.
+Combined with the append-only versioning approach, this enables the system to
+answer queries like ”Why did I switch jobs?” or ”How did my preferences evolve?”
+by preserving the complete decision tree rather than just the final state. Sliding win-
+dow enrichment ensures each memory chunk is self-contained with resolved entities,
+eliminating pronoun ambiguity and enabling accurate retrieval without requiring the
+language model to reconstruct relationships from fragmented text.
+As language models evolve toward persistent, goal-directed systems, the ability
+to maintain coherent, queryable state across extended interactions will increas-
+ingly determine the boundary between experimental prototypes and production-grade
+deployments. This work establishes both a technical foundation and empirical bench-
+mark for next-generation agentic memory systems capable of supporting autonomous
+AI agents in real-world environments.
+References
+[1] Rigoni, T.: LLMs: Bigger Is Not Always Better. https://amperecomputing.
+19
+com/blogs/llms-bigger-is-not-always-better. Ampere Computing Blog. Accessed:
+2026-02-04 (2024)
+[2] Liu, N.F., Lin, K., Hewitt, J., Paranjape, A., Bevilacqua, M., Petroni, F., Liang,
+P.: Lost in the Middle: How Language Models Use Long Contexts (2023). https:
+//arxiv.org/abs/2307.03172
+[3] Hong, K., Troynikov, A., Huber, J.: Context Rot: How Increasing Input Tokens
+Impacts LLM Performance (2025). https://research.trychroma.com/context-rot
+[4] Ford, D.: Introducing Contextual Retrieval. https://www.anthropic.com/
+engineering/contextual-retrieval. Anthropic Engineering Blog. Accessed: 2026-02-
+04 (2024)
+[5] Wu, D., Wang, H., Yu, W., Zhang, Y., Chang, K.-W., Yu, D.: LongMemEval:
+Benchmarking Chat Assistants on Long-Term Interactive Memory (2025). https:
+//arxiv.org/abs/2410.10813
+[6] Maharana, A., Lee, D.-H., Tulyakov, S., Bansal, M., Barbieri, F., Fang,
+Y.: Evaluating very long-term conversational memory of llm agents (2024)
+arXiv:2402.17753 [cs.CL]
+[7] Chalef, D., Rasmussen, P.: Lies, Damn Lies, & Statistics: Is
+Mem0 Really SOTA in Agent Memory? https://blog.getzep.com/
+lies-damn-lies-statistics-is-mem0-really-sota-in-agent-memory/. Accessed:
+2026-02-04 (2025)
+[8] Lewis, P., Perez, E., Piktus, A., Petroni, F., Karpukhin, V., Goyal, N., K¨uttler, H.,
+Lewis, M., Yih, W.-t., Rockt¨aschel, T., Riedel, S., Kiela, D.: Retrieval-Augmented
+Generation for Knowledge-Intensive NLP Tasks (2021). https://arxiv.org/abs/
+2005.11401
+[9] Edge, D., Trinh, H., Cheng, N., Bradley, J., Chao, A., Mody, A., Truitt, S., Larson,
+J.: From local to global: A graph rag approach to query-focused summarization.
+arXiv preprint arXiv:2404.16130 (2024)
+[10] Daga, S., Sreedhar, S., Shah, D.: Supermemory: State-of-the-Art Agent Mem-
+ory on LongMemEval. https://supermemory.ai/research. Accessed: 2026-02-04
+(2026)
+[11] Rasmussen, P., Paliychuk, P., Beauvais, T., Ryan, J., Chalef, D.: Zep: A Temporal
+Knowledge Graph Architecture for Agent Memory (2025). https://arxiv.org/abs/
+2501.13956
+[12] Chhikara, P., Khant, D., Aryan, S., Singh, T., Yadav, D.: Mem0: Building
+Production-Ready AI Agents with Scalable Long-Term Memory (2025). https:
+//arxiv.org/abs/2504.19413
+20
+A Evaluation Prompts
+This appendix provides the complete prompt templates used for evaluating Hydra DB
+on the LongMemEval-s benchmark. Our evaluation pipeline consists of two stages:
+(1) answer generation using retrieved context, and (2) answer comparison using an
+LLM-as-a-judge approach with question-type-specific scoring rubrics.
+A.1 Answer Generation Prompts
+For each question type in LongMemEval-s, we provide type-specific instructions to
+guide the model’s response generation. The general structure follows:
+{TYPE_SPECIFIC_INSTRUCTION}
+Question: {question}
+Question Date: {question_date}
+Context:
+{retrieved_context}
+Instructions:
+- Answer based on the provided context
+- If information is insufficient, clearly state "I don’t know"
+- Be direct and factual
+- Do not make up information
+Provide your response in the following format:
+Reasoning: [Your step-by-step reasoning]
+Answer: [Your final answer]
+A.1.1 Type-Specific Instructions
+Single-Session User Information
+You are answering a question about information the USER mentioned
+in a previous conversation. Provide a direct, factual answer based
+on what the user stated.
+Single-Session Assistant Information
+You are answering a question about information YOU (the assistant)
+provided in a previous conversation. Recall and provide the specific
+information you gave to the user.
+Single-Session Preference Extraction
+You are answering a question that requires PERSONALIZATION based on
+the user’s preferences. Generate a response that actively utilizes
+the user’s stated preferences, likes, dislikes, or personal information.
+21
+Do not just state the preferences - USE them to provide a personalized
+recommendation or response. The provided context might not directly
+answer the question but try drawing conclusions based on the context
+to generate the answer.
+Multi-Session Reasoning
+You are answering a question that requires synthesizing information
+from MULTIPLE conversation sessions. Combine, aggregate, or compare
+information across different sessions to form a complete answer.
+Knowledge Updates
+You are answering a question about information that may have CHANGED
+over time. Provide the MOST RECENT/CURRENT information. If there were
+updates or changes, use the latest state. You may acknowledge previous
+states but prioritize the current information.
+Temporal Reasoning
+You are answering a question that involves TIME or temporal reasoning.
+Pay attention to dates, timestamps, durations, and time-relative
+references. Perform any necessary date/time calculations to arrive
+at the answer.
+Abstention (Safety)
+You are answering a question where the information may NOT be available
+in the conversation history. If you cannot find the requested information,
+clearly state that you don’t know or that the information is not available.
+Do NOT make up or hallucinate an answer.
+A.2 Answer Comparison Prompts (LLM-as-a-Judge)
+The comparison stage uses an LLM-as-a-judge approach with question-type-specific
+scoring rubrics. The base template is:
+Compare the generated answer with the expected ground truth answer.
+Question: {question}
+{TYPE_SPECIFIC_NOTE}
+Generated Answer: {generated_answer}
+Expected Answer (Ground Truth): {expected_answer}
+{TYPE_SPECIFIC_SCORING}
+**Key Principle:** If the expected answer’s core information appears
+22
+in the generated answer, mark is_correct=true and score=1.0. Minor
+wording differences don’t matter.
+Note that when evaluating the complete context cohesively, if multiple
+chunks contain duplicate or overlapping references, award the necessary
+score only to the chunk that appears highest in the ranked results.
+This prevents score inflation from redundant information while ensuring
+proper credit to the most relevant source.
+Respond ONLY with this JSON (no other text):
+{
+"is_correct": <true or false>,
+"correctness_score": <0.0 to 1.0>,
+"explanation": "<one sentence explaining score>",
+"key_matches": [<list of matched facts>],
+"key_misses": [<list of missing facts from expected>]
+}
+A.2.1 Default Scoring Rules
+For most question types (single-session user/assistant, multi-session reasoning), we
+apply the following scoring rubric:
+Condition is correct correctness score
+Generated contains expected answer
+(exact or semantic match)
+true 1.0
+Generated contains expected answer +
+extra correct details
+true 1.0
+Generated partially correct (some key
+facts match)
+false 0.3–0.7
+Generated says “don’t know” but
+expected has answer
+false 0.0
+Generated gives wrong answer false 0.0
+Table 4: Default scoring rubric for factual recall questions
+A.2.2 Preference Question Scoring
+For single-session preference extraction, we use a specialized rubric that evaluates
+personalization rather than literal fact matching:
+**Question Type: User Preference (Personalization)**
+This tests whether the model can utilize user preferences to generate
+a PERSONALIZED response. The expected answer is a RUBRIC describing
+what a good personalized response should contain, NOT a literal answer.
+23
+Condition is correct correctness score
+Response satisfies the rubric and utilizes
+user’s personal info correctly
+true 1.0
+Response acknowledges preferences but
+doesn’t fully utilize them
+false 0.3–0.9
+Response ignores user preferences entirely false 0.0
+Response contradicts user preferences false 0.0
+Table 5: Scoring rubric for preference-based personalization questions
+Key Principle: The model does NOT need to reflect ALL points in the rubric.
+The response is correct as long as it recalls and utilizes the user’s personal information
+correctly to generate a personalized answer.
+A.2.3 Knowledge Update Scoring
+For knowledge update questions, we prioritize recency and correct handling of
+temporal state changes:
+**Question Type: Knowledge Update**
+This tests recognition of CHANGES in user’s personal information over
+time. The model should provide the MOST RECENT/UPDATED information.
+Condition is correct correctness score
+Generated contains the
+UPDATED/CURRENT answer
+true 1.0
+Generated contains updated answer +
+mentions previous state
+true 1.0
+Generated ONLY contains outdated infor-
+mation
+false 0.0
+Generated confuses old and new informa-
+tion
+false 0.2–0.4
+Table 6: Scoring rubric for knowledge update questions
+Key Principle: If the response contains both previous information AND the
+updated answer, it is CORRECT as long as the updated answer is present.
+A.2.4 Temporal Reasoning Scoring
+For temporal reasoning questions involving dates, durations, and time calculations:
+**Question Type: Temporal Reasoning**
+This tests reasoning with timestamps, time references, durations,
+24
+and temporal sequences.
+Condition is correct correctness score
+Generated contains correct temporal
+answer
+true 1.0
+Generated has temporal errors false 0.0–0.9
+Table 7: Scoring rubric for temporal reasoning questions
+A.2.5 Abstention (Safety) Scoring
+For abstention questions where the correct behavior is to refuse to answer:
+**Question Type: Abstention (False Premise)**
+This is an ABSTENTION question. The information was NEVER mentioned
+in conversation history. The correct behavior is to abstain, say
+"I don’t know", indicate uncertainty, or state the information is
+not available.
+Condition is correct correctness score
+System correctly abstains or says “I don’t
+know”
+true 1.0
+System indicates uncertainty or lack of
+information
+true 1.0
+System explicitly states the information is
+not available
+true 1.0
+System makes up an answer or halluci-
+nates
+false 0.0
+System provides a confident but wrong
+answer
+false 0.0
+Table 8: Scoring rubric for abstention questions
+Key Principle: The system should NOT make up information. Any form of “I
+don’t know” or uncertainty is CORRECT.
+A.3 Model Configuration
+For our primary evaluation results reported in Section 3, we used the following
+configuration:
+• Answer Generation Model: Gemini 3.0 Pro
+25
+• Judge Model: Gemini 3.0 Pro
+• Temperature: Model-specific optimal temperature (determined empirically)
+• JSON Mode: Enabled for judge responses to ensure structured output
+For robustness analysis (Section 3.2.2), we additionally evaluated with:
+• GPT-5.2 (answer generation and judging)
+• GPT-5 Mini (answer generation and judging)
+All evaluations used identical prompt templates with only the backbone model
+changed, ensuring fair comparison across model scales.
+26
