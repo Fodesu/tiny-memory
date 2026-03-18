@@ -3,9 +3,9 @@
 ## 1) 初始化数据库
 
 ```bash
-createdb hydra_mem
-psql -d hydra_mem -f schema.sql
-psql -d hydra_mem -f seed.sql
+createdb tiny_memory
+psql -d tiny_memory -f schema.sql
+psql -d tiny_memory -f seed.sql
 ```
 
 如果你没有 `createdb` 权限，可以直接指定现有库名执行后两条。
