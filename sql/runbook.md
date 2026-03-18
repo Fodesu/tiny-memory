@@ -1,14 +1,13 @@
 # Runbook (MVP Local Verification)
 
 ## 1) 初始化数据库
+如果你没有 `createdb` 权限，可以直接指定现有库名执行后两条。
 
 ```bash
 createdb tiny_memory
 psql -d tiny_memory -f schema.sql
 psql -d tiny_memory -f seed.sql
 ```
-
-如果你没有 `createdb` 权限，可以直接指定现有库名执行后两条。
 
 ## 2) 快速验证（不依赖 embedding）
 

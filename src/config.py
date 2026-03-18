@@ -9,7 +9,7 @@ class Config(BaseSettings):
     port: int = Field(default=5432)
     user: str = Field(default="postgres")
     password: str = Field(default="password")
-    dbname: str = "tiny-memory"
+    dbname: str = "tiny_memory"
 
     model_config = SettingsConfigDict(env_file=".env")
 
